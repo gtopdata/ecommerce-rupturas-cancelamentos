@@ -52,6 +52,17 @@ def _clicar_texto(driver: WebDriver, texto: str) -> None:
     ).click()
 
 
+def _abrir_filtros(driver: WebDriver) -> None:
+    '''Garante que o painel de filtros está aberto (clica em "Exibir Filtros" se preciso).'''
+    campo = driver.find_elements(By.ID, "ProdutoBloqueadoDataBloqueio")
+    if campo and campo[0].is_displayed():
+        return
+    _clicar_texto(driver, "Exibir Filtros")
+    WebDriverWait(driver, TIMEOUT).until(
+        EC.visibility_of_element_located((By.ID, "ProdutoBloqueadoDataBloqueio"))
+    )
+
+
 def _marcar_estoque_sim(driver: WebDriver) -> None:
     '''Campo "Com Estoque Disponível" = "Sim".
 
@@ -78,11 +89,13 @@ def _marcar_estoque_sim(driver: WebDriver) -> None:
         )
 
 
-def _preencher_data_bloqueio(driver: WebDriver, dia: date) -> None:
+def _preencher_data_bloqueio(driver: WebDriver, dia: date | None) -> None:
     campo = WebDriverWait(driver, TIMEOUT).until(
         EC.visibility_of_element_located((By.ID, "ProdutoBloqueadoDataBloqueio"))
     )
     campo.clear()
+    if dia is None:  # sem filtro de data (usado em testes)
+        return
     campo.send_keys(dia.strftime("%d/%m/%Y"))  # campo com máscara de data
     valor = campo.get_attribute("value")
     if valor != dia.strftime("%d/%m/%Y"):
@@ -127,49 +140,72 @@ def _proxima_pagina(driver: WebDriver) -> bool:
         classes = (botao.get_attribute("class") or "") + (
             botao.find_element(By.XPATH, "..").get_attribute("class") or ""
         )
-        if botao.is_displayed() and "disabled" not in classes.lower():
-            botao.click()
+        if "disabled" not in classes.lower():
+            # a barra fixa do rodapé cobre o link: rola e clica por JavaScript
+            driver.execute_script(
+                "arguments[0].scrollIntoView({block: 'center'}); arguments[0].click();",
+                botao,
+            )
             return True
     return False
 
 
-def _coletar_paginas(driver: WebDriver) -> pd.DataFrame:
+def _chave_primeira_linha(driver: WebDriver):
+    pagina = tabela_da_pagina(driver.page_source)
+    return None if pagina.empty else tuple(pagina.iloc[0])
+
+
+def _coletar_paginas(driver: WebDriver, max_paginas: int = MAX_PAGINAS) -> pd.DataFrame:
     partes, ultima_chave = [], None
-    for _ in range(MAX_PAGINAS):
+    for numero in range(1, max_paginas + 1):
         pagina = tabela_da_pagina(driver.page_source)
         chave = None if pagina.empty else tuple(pagina.iloc[0])
         if pagina.empty or chave == ultima_chave:  # sem dados ou página não mudou
             break
         partes.append(pagina)
+        print(f"  página {numero}: {len(pagina)} linhas")
         ultima_chave = chave
-        if not _proxima_pagina(driver):
+        if numero == max_paginas or not _proxima_pagina(driver):
             break
+        _aguardar_requisicoes(driver)
         try:
             WebDriverWait(driver, 10).until(
-                lambda d: tuple(tabela_da_pagina(d.page_source).iloc[0]) != chave
+                lambda d: _chave_primeira_linha(d) not in (None, chave)
             )
-        except (TimeoutException, IndexError):
+        except TimeoutException:
             break
     return pd.concat(partes, ignore_index=True) if partes else pd.DataFrame()
 
 
-def extrair_bloqueados(driver: WebDriver, hoje: date | None = None) -> pd.DataFrame:
-    '''Navega até Produtos > Bloqueados, filtra e junta todas as páginas e dias.'''
+def extrair_bloqueados(
+    driver: WebDriver,
+    hoje: date | None = None,
+    datas: list[date | None] | None = None,
+    max_paginas: int = MAX_PAGINAS,
+) -> pd.DataFrame:
+    '''Navega até Produtos > Bloqueados, filtra e junta todas as páginas e dias.
+
+    `datas` (só para testes) substitui a regra de dias; `None` na lista = sem filtro de data.
+    '''
     hoje = hoje or date.today()
-    if not datas_alvo(hoje):
+    if datas is None:
+        datas = datas_alvo(hoje)
+    if not datas:
         print("Domingo: sem extração na VIP Commerce.")
         return pd.DataFrame()
     _clicar_texto(driver, "Produtos")
     _clicar_texto(driver, "Bloqueados")
-    _clicar_texto(driver, "Exibir Filtros")
-    _marcar_estoque_sim(driver)
 
     resultados = []
-    for dia in datas_alvo(hoje):
+    for dia in datas:
+        # a cada consulta a página recarrega e o painel de filtros fecha
+        _abrir_filtros(driver)
+        _marcar_estoque_sim(driver)
         _preencher_data_bloqueio(driver, dia)
         _filtrar(driver)
-        df = _coletar_paginas(driver)
-        print(f"VIP Commerce {dia:%d/%m/%Y}: {len(df)} linhas")
+        df = _coletar_paginas(driver, max_paginas)
+        rotulo = f"{dia:%d/%m/%Y}" if dia else "sem filtro de data"
+        print(f"VIP Commerce {rotulo}: {len(df)} linhas")
         resultados.append(df)
 
     resultado = pd.concat(resultados, ignore_index=True) if resultados else pd.DataFrame()
