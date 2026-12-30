@@ -44,6 +44,11 @@ def montar_ifood(base: pd.DataFrame, cds: pd.DataFrame) -> pd.DataFrame:
     return saida
 
 
+def ifood_vazio() -> pd.DataFrame:
+    '''Tabela do iFood sem linhas (quando a base não chegou a tempo).'''
+    return pd.DataFrame(columns=[*COLUNAS, "codigo", "origem_loja"])
+
+
 def montar_site(vip: pd.DataFrame, cds: pd.DataFrame) -> pd.DataFrame:
     '''Extração da VIP Commerce -> layout do relatório. A loja vem do CD.
 

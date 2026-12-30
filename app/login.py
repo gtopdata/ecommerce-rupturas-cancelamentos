@@ -1,5 +1,6 @@
 '''Login via Selenium nos portais VIP Commerce e iFood.'''
 import argparse
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,6 +46,12 @@ class DesafioAntiRoboError(RuntimeError):
 def criar_driver(perfil: Path | None = None) -> WebDriver:
     options = webdriver.ChromeOptions()
     options.add_argument("--start-maximized")
+    if config.HEADLESS:
+        options.add_argument("--headless=new")
+        options.add_argument("--window-size=1920,1080")
+        if sys.platform.startswith("linux"):  # necessário em container/root
+            options.add_argument("--no-sandbox")
+            options.add_argument("--disable-dev-shm-usage")
     if perfil is not None:
         # Perfil fixo: guarda cookies/sessão entre execuções
         perfil.mkdir(parents=True, exist_ok=True)

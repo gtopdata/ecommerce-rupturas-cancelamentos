@@ -28,7 +28,11 @@ MS_CLIENT_ID = os.getenv("MS_CLIENT_ID")
 MS_TENANT_ID = os.getenv("MS_TENANT_ID", "organizations")
 
 # n8n: webhook que recebe os avisos da automação e dispara os envios
-N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL")
+N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL")  # avisos (validação, erro, resumo)
+N8N_WEBHOOK_RELATORIOS_URL = os.getenv("N8N_WEBHOOK_RELATORIOS_URL")  # 1 chamada por loja, com o arquivo
+
+# Navegador sem janela (servidor Linux): HEADLESS=1
+HEADLESS = os.getenv("HEADLESS", "0") == "1"
 
 # Arquivos de apoio e destino dos relatórios
 ARQUIVO_CDS = INPUT_DIR / "cds.xlsx"
@@ -47,5 +51,5 @@ def arquivo_dispositivos() -> Path:
 
 
 RELATORIO_EMAIL = "ACOMPANHAMENTO MARGEM"  # filtra o parquet; só destinatários "GERENTE"
-PASTA_BASE_IFOOD = Path(r"X:\Central de Negocios\Marketing\ifood-script")
+PASTA_BASE_IFOOD = Path(os.getenv("PASTA_BASE_IFOOD", r"X:\Central de Negocios\Marketing\ifood-script"))
 RELATORIOS_DIR = OUTPUT_DIR / "relatorios"
