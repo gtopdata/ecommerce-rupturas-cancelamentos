@@ -24,8 +24,28 @@ LOGIN_IFOOD = os.getenv("LOGIN_IFOOD")
 SENHA_IFOOD = os.getenv("SENHA_IFOOD")
 
 # Microsoft Graph (leitura do código de verificação do iFood)
-# n8n: webhook que recebe os avisos da automação (e dispara o WhatsApp)
-N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL")
-
 MS_CLIENT_ID = os.getenv("MS_CLIENT_ID")
 MS_TENANT_ID = os.getenv("MS_TENANT_ID", "organizations")
+
+# n8n: webhook que recebe os avisos da automação e dispara os envios
+N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL")
+
+# Arquivos de apoio e destino dos relatórios
+ARQUIVO_CDS = INPUT_DIR / "cds.xlsx"
+# Fonte oficial dos e-mails (no Linux: montar a pasta via CIFS e definir DIMENSAO_PUBLICA_DIR)
+DIMENSAO_PUBLICA_DIR = Path(os.getenv("DIMENSAO_PUBLICA_DIR", r"\\bi\analytics\dimensao_publica"))
+ARQUIVO_EMAILS = DIMENSAO_PUBLICA_DIR / "dim_email_relatorio.parquet"
+ARQUIVO_EMAILS_LOCAL = INPUT_DIR / "dim_email_relatorio.parquet"  # cópia de contingência
+
+
+def arquivo_dispositivos() -> Path:
+    '''Relatório de dispositivos mais recente em data/input (o nome traz um número variável).'''
+    achados = sorted(INPUT_DIR.glob("Relatorio_Dispositivos*.xlsx"), key=lambda p: p.stat().st_mtime)
+    if not achados:
+        raise FileNotFoundError(f"Relatorio_Dispositivos*.xlsx não encontrado em {INPUT_DIR}")
+    return achados[-1]
+
+
+RELATORIO_EMAIL = "ACOMPANHAMENTO MARGEM"  # filtra o parquet; só destinatários "GERENTE"
+PASTA_BASE_IFOOD = Path(r"X:\Central de Negocios\Marketing\ifood-script")
+RELATORIOS_DIR = OUTPUT_DIR / "relatorios"

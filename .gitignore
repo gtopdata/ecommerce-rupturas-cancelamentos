@@ -6,3 +6,5 @@ data/chrome_ifood/
 data/output/*.html
 *.xlsx
 *.png
+*.parquet
+data/output/relatorios/
