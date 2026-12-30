@@ -3,3 +3,6 @@
 *__pycache__/
 data/.msal_cache.json
 data/chrome_ifood/
+data/output/*.html
+*.xlsx
+*.png
