@@ -1,3 +1,5 @@
 .venv
 .env
 *__pycache__/
+data/.msal_cache.json
+data/chrome_ifood/

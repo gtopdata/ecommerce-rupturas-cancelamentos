@@ -1,5 +1,8 @@
 '''Login via Selenium nos portais VIP Commerce e iFood.'''
+import argparse
+import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from selenium import webdriver
 from selenium.common.exceptions import TimeoutException
@@ -10,8 +13,11 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 from app import config
 from app.email_codigo import buscar_codigo_ifood
+from app.notificar import notificar
 
 TIMEOUT = 30
+ESPERA_HUMANO_MIN = 5
+PERFIL_IFOOD =config.PROJECT_ROOT / "data" / "chrome_ifood"
 
 # Seletores genéricos: ajuste conforme o HTML real de cada portal.
 SELETORES_USUARIO = [
@@ -32,10 +38,59 @@ SELETORES_CONTINUAR = [
 ]
 
 
-def criar_driver() -> WebDriver:
+class DesafioAntiRoboError(RuntimeError):
+    '''O portal exibiu uma verificação anti-robô que exige uma pessoa.'''
+
+
+def criar_driver(perfil: Path | None = None) -> WebDriver:
     options = webdriver.ChromeOptions()
     options.add_argument("--start-maximized")
+    if perfil is not None:
+        # Perfil fixo: guarda cookies/sessão entre execuções
+        perfil.mkdir(parents=True, exist_ok=True)
+        options.add_argument(f"--user-data-dir={perfil}")
     return webdriver.Chrome(options=options)  # Selenium Manager baixa o driver
+
+
+def _tem_desafio(driver: WebDriver) -> bool:
+    return "pressione e segure" in driver.page_source.lower()
+
+
+def _aguardar_humano_se_desafio(driver: WebDriver, esperar_humano: bool) -> None:
+    '''Se houver verificação anti-robô: falha (modo sem supervisão) ou espera uma pessoa.'''
+    if not _tem_desafio(driver):
+        return
+    if not esperar_humano:
+        raise DesafioAntiRoboError(
+            "iFood pediu verificação anti-robô. Renove a sessão manualmente: "
+            "rode `python -m app.login` com o navegador visível e resolva o desafio."
+        )
+    print(f">>> Resolva a verificação 'pressione e segure' no navegador "
+          f"(espero até {ESPERA_HUMANO_MIN} min)...")
+    _alertar()
+    notificar(
+        "validacao_necessaria", "iFood",
+        f"O iFood pediu a verificação 'pressione e segure'. Valide no navegador do "
+        f"PC onde o script está rodando. Aguardo até {ESPERA_HUMANO_MIN} min.",
+    )
+    try:
+        WebDriverWait(driver, ESPERA_HUMANO_MIN * 60, poll_frequency=2).until(
+            lambda d: not _tem_desafio(d)
+        )
+    except TimeoutException as exc:
+        raise DesafioAntiRoboError(
+            f"Ninguém validou o anti-robô do iFood em {ESPERA_HUMANO_MIN} min."
+        ) from exc
+
+
+def _alertar() -> None:
+    '''Chama a atenção de quem está na máquina (beep no Windows, sino no terminal).'''
+    try:
+        import winsound  # só existe no Windows
+        for _ in range(3):
+            winsound.Beep(1000, 400)
+    except ImportError:
+        print("\a", end="")
 
 
 def _achar(driver: WebDriver, seletores, clicavel=False):
@@ -79,17 +134,27 @@ def login_vip_commerce(driver: WebDriver) -> None:
     )
 
 
-def login_ifood(driver: WebDriver) -> None:
+def login_ifood(driver: WebDriver, esperar_humano: bool = False) -> None:
     if not config.LOGIN_IFOOD:
         raise ValueError("LOGIN_IFOOD ausente no .env")
     driver.get(config.PORTAL_IFOOD)
+    _aguardar_humano_se_desafio(driver, esperar_humano)
+
+    # Sessão do perfil ainda válida? Então não há campo de e-mail: já está logado.
+    try:
+        campo_email = _achar(driver, SELETORES_USUARIO)
+    except TimeoutException:
+        if "/chains" in driver.current_url and not _tem_desafio(driver):
+            print("Sessão do iFood ainda válida, login pulado.")
+            return
+        raise
 
     # 1) e-mail + Continuar
-    campo_email = _achar(driver, SELETORES_USUARIO)
     campo_email.clear()
     campo_email.send_keys(config.LOGIN_IFOOD)
     enviado_em = datetime.now(timezone.utc)
     _achar(driver, SELETORES_CONTINUAR, clicavel=True).click()
+    _aguardar_humano_se_desafio(driver, esperar_humano)
 
     # 2) código enviado por e-mail (lido via Microsoft Graph)
     codigo = buscar_codigo_ifood(enviado_em)
@@ -115,23 +180,46 @@ def login_ifood(driver: WebDriver) -> None:
     except TimeoutException:
         pass
 
+    _aguardar_humano_se_desafio(driver, esperar_humano)
     WebDriverWait(driver, TIMEOUT).until(EC.url_contains("/chains"))
 
 
 def main() -> None:
+    global ESPERA_HUMANO_MIN  # noqa: PLW0603
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--sem-humano", action="store_true",
+        help="falha em vez de esperar alguém resolver o anti-robô",
+    )
+    parser.add_argument(
+        "--espera-min", type=int, default=ESPERA_HUMANO_MIN,
+        help="minutos que espera o analista validar o anti-robô (padrão: %(default)s)",
+    )
+    args = parser.parse_args()
+    ESPERA_HUMANO_MIN = args.espera_min
+
+    portais = (
+        ("VIP Commerce", login_vip_commerce, None),
+        ("iFood", lambda d: login_ifood(d, esperar_humano=not args.sem_humano), PERFIL_IFOOD),
+    )
     drivers = {}
-    for nome, fn in (("VIP Commerce", login_vip_commerce), ("iFood", login_ifood)):
-        driver = criar_driver()
+    for nome, fn, perfil in portais:
+        driver = criar_driver(perfil)
         try:
             fn(driver)
             print(f"[OK] Login em {nome}: {driver.current_url}")
             drivers[nome] = driver
         except Exception as exc:  # noqa: BLE001
             print(f"[ERRO] Login em {nome}: {exc}")
+            notificar("erro", nome, f"Falha no login: {exc}")
             driver.save_screenshot(str(config.OUTPUT_DIR / f"erro_login_{nome}.png"))
             driver.quit()
 
-    input("Pressione ENTER para fechar os navegadores...")
+    if not args.sem_humano:
+        try:
+            input("Pressione ENTER para fechar os navegadores...")
+        except EOFError:  # sem terminal interativo: mantém aberto 60 s para conferir
+            time.sleep(60)
     for driver in drivers.values():
         driver.quit()
 

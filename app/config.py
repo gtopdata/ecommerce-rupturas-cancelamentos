@@ -24,5 +24,8 @@ LOGIN_IFOOD = os.getenv("LOGIN_IFOOD")
 SENHA_IFOOD = os.getenv("SENHA_IFOOD")
 
 # Microsoft Graph (leitura do código de verificação do iFood)
+# n8n: webhook que recebe os avisos da automação (e dispara o WhatsApp)
+N8N_WEBHOOK_URL = os.getenv("N8N_WEBHOOK_URL")
+
 MS_CLIENT_ID = os.getenv("MS_CLIENT_ID")
 MS_TENANT_ID = os.getenv("MS_TENANT_ID", "organizations")
